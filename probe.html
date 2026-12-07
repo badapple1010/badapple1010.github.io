@@ -1,0 +1,795 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="dark" />
+    <link rel="icon" href="data:," />
+    <title>AR Probe</title>
+    <style>
+      :root {
+        --bg: #16100a;
+        --panel: #221809;
+        --panel-2: #2a1e0e;
+        --line: #4a3517;
+        --ink: #f4e9d4;
+        --muted: #c9b48c;
+        --amber: #ffb648;
+        --amber-deep: #e08a1e;
+        --pass: #8fd07a;
+        --fail: #ef8358;
+        --radius: 14px;
+      }
+      * { box-sizing: border-box; }
+      html, body { margin: 0; padding: 0; }
+      body {
+        background:
+          radial-gradient(120% 340px at 50% -60px, rgba(255, 182, 72, 0.13), rgba(255, 182, 72, 0) 70%),
+          var(--bg);
+        color: var(--ink);
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+        font-size: 17px;
+        line-height: 1.5;
+        -webkit-text-size-adjust: 100%;
+      }
+      main {
+        max-width: 560px;
+        margin: 0 auto;
+        padding: 22px 18px 48px;
+      }
+      h1 {
+        font-family: Georgia, "Iowan Old Style", "Times New Roman", serif;
+        font-size: 27px;
+        font-weight: 700;
+        line-height: 1.25;
+        margin: 4px 0 12px;
+      }
+      h2 {
+        font-family: Georgia, "Iowan Old Style", "Times New Roman", serif;
+        font-size: 21px;
+        margin: 0 0 10px;
+      }
+      .lede { font-size: 18px; margin: 0 0 8px; }
+      .lede + .lede { margin-bottom: 22px; }
+      .card {
+        background: var(--panel);
+        border: 1px solid var(--line);
+        border-radius: var(--radius);
+        padding: 16px;
+        margin: 0 0 18px;
+      }
+      .check {
+        display: flex;
+        align-items: flex-start;
+        gap: 12px;
+        padding: 11px 0;
+        border-bottom: 1px solid rgba(201, 180, 140, 0.16);
+      }
+      .check:last-child { border-bottom: none; padding-bottom: 2px; }
+      .check:first-child { padding-top: 2px; }
+      .badge {
+        flex: 0 0 auto;
+        min-width: 58px;
+        text-align: center;
+        font-size: 13px;
+        font-weight: 800;
+        letter-spacing: 0.06em;
+        padding: 4px 8px;
+        border-radius: 999px;
+        margin-top: 2px;
+        color: #1c1206;
+        background: var(--muted);
+      }
+      .badge.pass { background: var(--pass); }
+      .badge.fail { background: var(--fail); }
+      .badge.wait { background: var(--amber); }
+      .check .what { font-weight: 700; }
+      .check .detail { color: var(--muted); font-size: 15px; }
+      #start-btn {
+        display: block;
+        width: 100%;
+        min-height: 68px;
+        border: none;
+        border-radius: var(--radius);
+        background: var(--amber);
+        color: #221503;
+        font-size: 21px;
+        font-weight: 800;
+        padding: 16px;
+        cursor: pointer;
+        box-shadow: 0 4px 22px rgba(255, 182, 72, 0.25);
+      }
+      #start-btn:active { background: var(--amber-deep); }
+      #start-btn[disabled] { opacity: 0.55; cursor: default; box-shadow: none; }
+      #status {
+        min-height: 26px;
+        margin: 12px 2px 18px;
+        color: var(--muted);
+        font-size: 16px;
+      }
+      #status strong { color: var(--ink); }
+      .note {
+        background: var(--panel-2);
+        border: 1px solid var(--amber-deep);
+        border-radius: var(--radius);
+        padding: 16px;
+        margin: 0 0 18px;
+      }
+      .note p { margin: 0 0 10px; }
+      .note p:last-child { margin-bottom: 0; }
+      .note .note-title { font-weight: 800; color: var(--amber); margin-bottom: 8px; }
+      #summary-text {
+        white-space: pre-wrap;
+        font-size: 16.5px;
+        margin: 0 0 14px;
+      }
+      .small-btn {
+        min-height: 48px;
+        border-radius: 10px;
+        border: 1px solid var(--line);
+        background: var(--panel-2);
+        color: var(--ink);
+        font-size: 16px;
+        font-weight: 700;
+        padding: 10px 18px;
+        cursor: pointer;
+      }
+      .small-btn:active { background: var(--line); }
+      .foot { color: var(--muted); font-size: 15px; margin-top: 4px; }
+      /* DOM overlay shown inside the AR session */
+      #overlay {
+        display: none;
+        position: fixed;
+        inset: 0;
+        pointer-events: none;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+      }
+      #overlay .hud {
+        position: absolute;
+        left: 12px; right: 12px; bottom: 14px;
+        background: rgba(22, 16, 10, 0.82);
+        border: 1px solid rgba(255, 182, 72, 0.5);
+        border-radius: 14px;
+        padding: 12px 14px;
+        color: #f4e9d4;
+        font-size: 16px;
+        line-height: 1.45;
+      }
+      #overlay .hud .row { display: flex; justify-content: space-between; gap: 12px; }
+      #overlay #ov-fps { font-weight: 800; color: #ffb648; white-space: nowrap; }
+      #end-btn {
+        pointer-events: auto;
+        display: block;
+        width: 100%;
+        min-height: 52px;
+        margin-top: 10px;
+        border: none;
+        border-radius: 10px;
+        background: #ffb648;
+        color: #221503;
+        font-size: 18px;
+        font-weight: 800;
+        cursor: pointer;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Can this phone run AR in Chrome?</h1>
+      <p class="lede">This page tests whether AR can run in Chrome on this phone.</p>
+      <p class="lede">Tap the big button below. If a camera view opens, AR works — that live test is the real answer, even if a quick check above says no.</p>
+
+      <section class="card" aria-label="Capability checks">
+        <div class="check">
+          <span class="badge wait" id="b-xr">…</span>
+          <div>
+            <div class="what">WebXR present</div>
+            <div class="detail" id="d-xr">Checking…</div>
+          </div>
+        </div>
+        <div class="check">
+          <span class="badge wait" id="b-ar">…</span>
+          <div>
+            <div class="what">AR mode (immersive-ar) supported</div>
+            <div class="detail" id="d-ar">Checking…</div>
+          </div>
+        </div>
+        <div class="check">
+          <span class="badge wait" id="b-hit">…</span>
+          <div>
+            <div class="what">Floor finding (hit-test)</div>
+            <div class="detail" id="d-hit">Checking…</div>
+          </div>
+        </div>
+        <div class="check">
+          <span class="badge wait" id="b-depth">…</span>
+          <div>
+            <div class="what">Depth sensing</div>
+            <div class="detail" id="d-depth">Checking…</div>
+          </div>
+        </div>
+        <div class="check">
+          <span class="badge wait" id="b-secure">…</span>
+          <div>
+            <div class="what">Secure page (https)</div>
+            <div class="detail" id="d-secure">Checking…</div>
+          </div>
+        </div>
+      </section>
+
+      <button id="start-btn" type="button">Start the AR test</button>
+      <p id="status" role="status"></p>
+
+      <div class="note" id="chrome-note" hidden>
+        <p class="note-title">WebXR is missing in this browser</p>
+        <p>Open this page's link in <strong>Chrome</strong>, on its own — not inside another app. Inside an app's built-in viewer, the AR door is closed.</p>
+        <p>If Chrome still says WebXR is missing, <strong>“Google Play Services for AR”</strong> may need to be installed or updated from the Play Store. That is the piece that gives the phone its AR.</p>
+      </div>
+
+      <div class="note" id="ar-note" hidden>
+        <p class="note-title">The quick check says no — don't trust it yet</p>
+        <p>On this phone the quick check has said “no AR” before while a real AR session ran fine. Tap <strong>Start the AR test</strong> — the live test is the real answer.</p>
+        <p>If the live test also fails, <strong>“Google Play Services for AR”</strong> missing or out of date in the Play Store is the usual cause.</p>
+      </div>
+
+      <section class="card" aria-label="Results summary">
+        <h2>Read this to Zoe</h2>
+        <p id="summary-text">Running the checks…</p>
+        <button class="small-btn" id="copy-btn" type="button">Copy this summary</button>
+        <span class="foot" id="copy-note" role="status"></span>
+      </section>
+
+      <button class="small-btn" id="recheck-btn" type="button">Run the checks again</button>
+      <p class="foot">A lamp on helps the camera find the floor — dim, plain floors are the hardest for AR to read.</p>
+    </main>
+
+    <!-- Shown over the camera view while the AR session runs (DOM overlay). -->
+    <div id="overlay">
+      <div class="hud">
+        <div class="row">
+          <span id="ov-status">Starting…</span>
+          <span id="ov-fps"></span>
+        </div>
+        <div id="ov-count">Markers placed: 0</div>
+        <button id="end-btn" type="button">End the test</button>
+      </div>
+    </div>
+
+    <script>
+      (function () {
+        'use strict';
+
+        var $ = function (id) { return document.getElementById(id); };
+
+        var results = {
+          xr: null,          // true / false
+          ar: null,          // quick-check readout only — NOT a verdict
+          precheckAr: null,  // what isSessionSupported said, kept separate from the live truth
+          hitTest: null,
+          depth: null,
+          secure: window.isSecureContext === true,
+          xrDetail: '', arDetail: '', hitDetail: '', depthDetail: '',
+          attempt: null      // filled after Start is tapped — this is the ground truth
+        };
+
+        /* ---------- check rows ---------- */
+
+        function setRow(key, ok, detail) {
+          var badge = $('b-' + key);
+          badge.textContent = ok === null ? '…' : (ok ? 'PASS' : 'FAIL');
+          badge.className = 'badge ' + (ok === null ? 'wait' : (ok ? 'pass' : 'fail'));
+          $('d-' + key).textContent = detail;
+        }
+
+        function yn(v) { return v === null ? 'not checked yet' : (v ? 'yes' : 'no'); }
+
+        function renderSummary() {
+          var lines = [];
+          lines.push('AR probe results');
+          // The live session attempt is the ground truth — it leads.
+          if (!results.attempt) {
+            lines.push('Live test (the ground truth): not tried yet — tap "Start the AR test". The quick checks below can under-report on this phone, so they are not the verdict.');
+          } else if (results.attempt.ok) {
+            var a = results.attempt;
+            lines.push('Live test (the ground truth): AR WORKS on this phone. The camera opened and AR ran for about ' +
+              a.seconds + ' seconds. Markers placed: ' + a.markers +
+              '. Speed: about ' + a.avgFps + ' frames per second.' +
+              (a.features ? ' Features the session actually used: ' + a.features + '.' : ''));
+            if (a.placement === 'fixed-distance') {
+              lines.push('Marker placement: floor finding (hit-test) was NOT granted in that session, so markers were placed at a fixed distance in front of the camera.');
+            } else if (a.placement === 'hit-test') {
+              lines.push('Marker placement: floor finding (hit-test) was granted, so markers were placed on the floor where you aimed.');
+            }
+            if (results.precheckAr === false) {
+              lines.push('Note: the quick check said AR was not supported, but that check was wrong — the live session above is the truth. The pre-check under-reported.');
+            }
+          } else {
+            var b = results.attempt;
+            lines.push('Live test (the ground truth): did not start.');
+            lines.push('Error name: ' + b.name);
+            lines.push('Error message: ' + b.message);
+          }
+          lines.push('Quick checks (these can under-report — the live test above wins):');
+          lines.push('WebXR (the AR system): ' + yn(results.xr) + '.');
+          if (results.attempt && results.attempt.ok) {
+            lines.push('AR mode supported: yes — proven by the live session (the quick check said ' + yn(results.precheckAr) + ').');
+          } else {
+            lines.push('AR mode supported (quick check only, not a verdict): ' + yn(results.precheckAr) + '.');
+          }
+          lines.push('Floor finding (hit-test): ' + yn(results.hitTest) + '.');
+          lines.push('Depth sensing: ' + yn(results.depth) + '.');
+          lines.push('Secure page (https): ' + yn(results.secure) + '.');
+          var now = new Date();
+          lines.push('Checked ' + now.toLocaleDateString() + ', ' + now.toLocaleTimeString() + ' on this phone.');
+          $('summary-text').textContent = lines.join('\n');
+        }
+
+        function renderNotes() {
+          $('chrome-note').hidden = !(results.xr === false);
+          var liveWorked = !!(results.attempt && results.attempt.ok);
+          $('ar-note').hidden = !(results.xr === true && results.precheckAr === false && !liveWorked);
+        }
+
+        /* ---------- capability checks ---------- */
+
+        function supported(mode, opts) {
+          return navigator.xr.isSessionSupported(mode, opts || {}).then(function (v) {
+            return !!v;
+          }, function () { return false; });
+        }
+
+        function runChecks() {
+          results.secure = window.isSecureContext === true;
+          setRow('secure', results.secure,
+            results.secure ? 'This page is on a secure connection. AR is allowed to try.'
+                            : 'This page is NOT secure. AR cannot run on an insecure page.');
+
+          if (!('xr' in navigator) || !navigator.xr) {
+            results.xr = false; results.ar = false; results.precheckAr = false;
+            results.hitTest = false; results.depth = false;
+            setRow('xr', false, 'navigator.xr is missing — this browser or viewer has no WebXR at all.');
+            setRow('ar', false, 'No WebXR, so AR mode cannot be checked.');
+            setRow('hit', false, 'No WebXR, so floor finding cannot be checked.');
+            setRow('depth', false, 'No WebXR, so depth sensing cannot be checked.');
+            renderNotes(); renderSummary();
+            return Promise.resolve();
+          }
+
+          results.xr = true;
+          setRow('xr', true, 'navigator.xr is here — this browser has WebXR.');
+
+          return supported('immersive-ar').then(function (arOk) {
+            results.ar = arOk;
+            results.precheckAr = arOk;
+            if (arOk) {
+              setRow('ar', true, 'The quick check says immersive-ar sessions are supported.');
+            } else if (results.attempt && results.attempt.ok) {
+              // A live session already proved AR works — the quick check is simply wrong.
+              setRow('ar', true, 'Confirmed working in the live session — the quick check under-reported and said no.');
+            } else {
+              // Honest label: a "no" from the quick check alone is not a verdict.
+              // This phone's Chrome has said no here while real AR sessions ran.
+              setRow('ar', null, 'The quick check says no — but that check has been wrong on this phone before. The live test below (Start the AR test) is the real answer.');
+            }
+            if (!arOk && !(results.attempt && results.attempt.ok)) {
+              results.hitTest = null; results.depth = null;
+              setRow('hit', null, 'The quick check cannot settle this — the live test will say.');
+              setRow('depth', null, 'The quick check cannot settle this — the live test will say.');
+              renderNotes(); renderSummary();
+              return;
+            }
+            if (!arOk) { renderNotes(); renderSummary(); return; }
+            return Promise.all([
+              supported('immersive-ar', { optionalFeatures: ['hit-test'] }),
+              supported('immersive-ar', { optionalFeatures: ['depth-sensing'] })
+            ]).then(function (pair) {
+              results.hitTest = pair[0];
+              results.depth = pair[1];
+              setRow('hit', pair[0], pair[0]
+                ? 'Hit-test is available — the camera can find the floor.'
+                : 'The quick check says hit-test is not available (it can under-report — the live session decides).');
+              setRow('depth', pair[1], pair[1]
+                ? 'Depth sensing is available — AR can tell how far things are.'
+                : 'The quick check says depth sensing is not available (AR can still work without it).');
+              renderNotes(); renderSummary();
+            });
+          }).catch(function () {
+            renderNotes(); renderSummary();
+          });
+        }
+
+        /* ---------- tiny mat4 helpers (column-major) ---------- */
+
+        function matMultiply(a, b) {
+          var out = new Float32Array(16);
+          for (var c = 0; c < 4; c++) {
+            for (var r = 0; r < 4; r++) {
+              var s = 0;
+              for (var k = 0; k < 4; k++) s += a[k * 4 + r] * b[c * 4 + k];
+              out[c * 4 + r] = s;
+            }
+          }
+          return out;
+        }
+
+        function matInvert(m) {
+          var a00 = m[0], a01 = m[1], a02 = m[2], a03 = m[3],
+              a10 = m[4], a11 = m[5], a12 = m[6], a13 = m[7],
+              a20 = m[8], a21 = m[9], a22 = m[10], a23 = m[11],
+              a30 = m[12], a31 = m[13], a32 = m[14], a33 = m[15];
+          var b00 = a00 * a11 - a01 * a10,
+              b01 = a00 * a12 - a02 * a10,
+              b02 = a00 * a13 - a03 * a10,
+              b03 = a01 * a12 - a02 * a11,
+              b04 = a01 * a13 - a03 * a11,
+              b05 = a02 * a13 - a03 * a12,
+              b06 = a20 * a31 - a21 * a30,
+              b07 = a20 * a32 - a22 * a30,
+              b08 = a20 * a33 - a23 * a30,
+              b09 = a21 * a32 - a22 * a31,
+              b10 = a21 * a33 - a23 * a31,
+              b11 = a22 * a33 - a23 * a32;
+          var det = b00 * b11 - b01 * b10 + b02 * b09 + b03 * b08 - b04 * b07 + b05 * b06;
+          if (!det) return new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]);
+          det = 1 / det;
+          var out = new Float32Array(16);
+          out[0] = (a11 * b11 - a12 * b10 + a13 * b09) * det;
+          out[1] = (a02 * b10 - a01 * b11 - a03 * b09) * det;
+          out[2] = (a31 * b05 - a32 * b04 + a33 * b03) * det;
+          out[3] = (a22 * b04 - a21 * b05 - a23 * b03) * det;
+          out[4] = (a12 * b08 - a10 * b11 - a13 * b07) * det;
+          out[5] = (a00 * b11 - a02 * b08 + a03 * b07) * det;
+          out[6] = (a32 * b02 - a30 * b05 - a33 * b01) * det;
+          out[7] = (a20 * b05 - a22 * b02 + a23 * b01) * det;
+          out[8] = (a10 * b10 - a11 * b08 + a13 * b06) * det;
+          out[9] = (a01 * b08 - a00 * b10 - a03 * b06) * det;
+          out[10] = (a30 * b04 - a31 * b02 + a33 * b00) * det;
+          out[11] = (a21 * b02 - a20 * b04 - a23 * b00) * det;
+          out[12] = (a11 * b07 - a10 * b09 - a12 * b06) * det;
+          out[13] = (a00 * b09 - a01 * b07 + a02 * b06) * det;
+          out[14] = (a31 * b01 - a30 * b03 - a32 * b00) * det;
+          out[15] = (a20 * b03 - a21 * b01 + a22 * b00) * det;
+          return out;
+        }
+
+        function matTranslate(x, y, z) {
+          return new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, x,y,z,1]);
+        }
+
+        /* ---------- WebGL scene: reticle ring + amber markers ---------- */
+
+        var VERT = [
+          'attribute vec3 aPos;',
+          'uniform mat4 uMvp;',
+          'void main() { gl_Position = uMvp * vec4(aPos, 1.0); }'
+        ].join('\n');
+        var FRAG = [
+          'precision mediump float;',
+          'uniform vec4 uColor;',
+          'void main() { gl_FragColor = uColor; }'
+        ].join('\n');
+
+        function buildRing() {
+          var seg = 48, inner = 0.055, outer = 0.078, verts = [];
+          for (var i = 0; i < seg; i++) {
+            var a0 = (i / seg) * Math.PI * 2, a1 = ((i + 1) / seg) * Math.PI * 2;
+            var c0 = Math.cos(a0), s0 = Math.sin(a0), c1 = Math.cos(a1), s1 = Math.sin(a1);
+            verts.push(inner * c0, 0, inner * s0, outer * c0, 0, outer * s0, outer * c1, 0, outer * s1);
+            verts.push(inner * c0, 0, inner * s0, outer * c1, 0, outer * s1, inner * c1, 0, inner * s1);
+          }
+          // center dot
+          var dot = 0.013;
+          for (var j = 0; j < seg; j++) {
+            var b0 = (j / seg) * Math.PI * 2, b1 = ((j + 1) / seg) * Math.PI * 2;
+            verts.push(0, 0, 0, dot * Math.cos(b0), 0, dot * Math.sin(b0), dot * Math.cos(b1), 0, dot * Math.sin(b1));
+          }
+          return new Float32Array(verts);
+        }
+
+        function buildOcta() {
+          var r = 0.035;
+          var top = [0, r, 0], bot = [0, -r, 0];
+          var eq = [[r, 0, 0], [0, 0, r], [-r, 0, 0], [0, 0, -r]];
+          var verts = [];
+          for (var i = 0; i < 4; i++) {
+            var a = eq[i], b = eq[(i + 1) % 4];
+            verts.push(top[0], top[1], top[2], a[0], a[1], a[2], b[0], b[1], b[2]);
+            verts.push(bot[0], bot[1], bot[2], b[0], b[1], b[2], a[0], a[1], a[2]);
+          }
+          return new Float32Array(verts);
+        }
+
+        /* ---------- AR session ---------- */
+
+        var session = null, gl = null, prog = null, uMvp = null, uColor = null;
+        var ringBuf = null, ringCount = 0, octaBuf = null, octaCount = 0;
+        var refSpace = null, hitSource = null;
+        var reticleMatrix = null;
+        var markers = [];
+        var framesTotal = 0, framesWindow = 0, lastFpsT = 0, startT = 0;
+        var sawHit = false;
+        var hitTestGranted = false;      // set from the granted session's enabledFeatures
+        var placementMode = null;        // 'hit-test' or 'fixed-distance'
+        var lastViewerMatrix = null;     // latest camera pose, for fixed-distance placement
+
+        function setStatus(html) { $('status').innerHTML = html; }
+
+        function failAttempt(name, message) {
+          results.attempt = { ok: false, name: name, message: message };
+          renderSummary();
+        }
+
+        function initGL(canvas) {
+          gl = canvas.getContext('webgl', { xrCompatible: true, alpha: false }) ||
+               canvas.getContext('experimental-webgl', { xrCompatible: true, alpha: false });
+          if (!gl) return false;
+          function shader(type, src) {
+            var s = gl.createShader(type);
+            gl.shaderSource(s, src); gl.compileShader(s);
+            return s;
+          }
+          prog = gl.createProgram();
+          gl.attachShader(prog, shader(gl.VERTEX_SHADER, VERT));
+          gl.attachShader(prog, shader(gl.FRAGMENT_SHADER, FRAG));
+          gl.linkProgram(prog);
+          if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) return false;
+          gl.useProgram(prog);
+          uMvp = gl.getUniformLocation(prog, 'uMvp');
+          uColor = gl.getUniformLocation(prog, 'uColor');
+          var aPos = gl.getAttribLocation(prog, 'aPos');
+          gl.enableVertexAttribArray(aPos);
+
+          var ring = buildRing();
+          ringBuf = gl.createBuffer();
+          gl.bindBuffer(gl.ARRAY_BUFFER, ringBuf);
+          gl.bufferData(gl.ARRAY_BUFFER, ring, gl.STATIC_DRAW);
+          ringCount = ring.length / 3;
+
+          var octa = buildOcta();
+          octaBuf = gl.createBuffer();
+          gl.bindBuffer(gl.ARRAY_BUFFER, octaBuf);
+          gl.bufferData(gl.ARRAY_BUFFER, octa, gl.STATIC_DRAW);
+          octaCount = octa.length / 3;
+
+          gl.vertexAttribPointer(aPos, 3, gl.FLOAT, false, 0, 0);
+          gl.enable(gl.DEPTH_TEST);
+          return true;
+        }
+
+        function drawMesh(buf, count, mvp, color) {
+          gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+          gl.vertexAttribPointer(gl.getAttribLocation(prog, 'aPos'), 3, gl.FLOAT, false, 0, 0);
+          gl.uniformMatrix4fv(uMvp, false, mvp);
+          gl.uniform4fv(uColor, color);
+          gl.drawArrays(gl.TRIANGLES, 0, count);
+        }
+
+        function onFrame(t, frame) {
+          if (!session) return;
+          session.requestAnimationFrame(onFrame);
+          framesTotal++; framesWindow++;
+          if (t - lastFpsT >= 500) {
+            var fps = Math.round(framesWindow * 1000 / Math.max(1, t - lastFpsT));
+            $('ov-fps').textContent = fps + ' fps';
+            framesWindow = 0; lastFpsT = t;
+          }
+
+          var pose = frame.getViewerPose(refSpace);
+          if (!pose) return;
+          lastViewerMatrix = new Float32Array(pose.transform.matrix);
+
+          if (hitSource) {
+            var hits = frame.getHitTestResults(hitSource);
+            if (hits.length > 0) {
+              reticleMatrix = new Float32Array(hits[0].getPose(refSpace).transform.matrix);
+              if (!sawHit) {
+                sawHit = true;
+                $('ov-status').textContent = 'Floor found — tap the screen to drop a marker.';
+              }
+            } else {
+              reticleMatrix = null;
+              $('ov-status').textContent = 'Point the camera at the floor and move slowly…';
+            }
+          }
+
+          var layer = session.renderState.baseLayer;
+          gl.bindFramebuffer(gl.FRAMEBUFFER, layer.framebuffer);
+          for (var i = 0; i < pose.views.length; i++) {
+            var view = pose.views[i];
+            var vp = layer.getViewport(view);
+            gl.viewport(vp.x, vp.y, vp.width, vp.height);
+            gl.clearColor(0, 0, 0, 0);
+            gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+            var viewMatrix = matInvert(new Float32Array(view.transform.matrix));
+            var vpMatrix = matMultiply(new Float32Array(view.projectionMatrix), viewMatrix);
+            var k;
+            if (reticleMatrix) {
+              drawMesh(ringBuf, ringCount, matMultiply(vpMatrix, reticleMatrix), [1.0, 0.71, 0.28, 1.0]);
+            }
+            for (k = 0; k < markers.length; k++) {
+              var model = matMultiply(markers[k], matTranslate(0, 0.045, 0));
+              drawMesh(octaBuf, octaCount, matMultiply(vpMatrix, model), [1.0, 0.55, 0.10, 1.0]);
+            }
+          }
+        }
+
+        function onSelect() {
+          if (reticleMatrix) {
+            markers.push(new Float32Array(reticleMatrix));
+            $('ov-count').textContent = 'Markers placed: ' + markers.length;
+            return;
+          }
+          // No hit-test in this session: drop the marker a fixed, comfortable
+          // distance (1 metre) straight in front of the camera.
+          if (lastViewerMatrix) {
+            var m = lastViewerMatrix;
+            var dist = 1.0;
+            var x = m[12] - m[8] * dist;
+            var y = m[13] - m[9] * dist;
+            var z = m[14] - m[10] * dist;
+            markers.push(matTranslate(x, y, z));
+            $('ov-count').textContent = 'Markers placed: ' + markers.length;
+          }
+        }
+
+        function onSessionEnd() {
+          var seconds = Math.max(1, Math.round((performance.now() - startT) / 1000));
+          var avgFps = Math.round(framesTotal / Math.max(1, (performance.now() - startT) / 1000));
+          var feats = '';
+          try {
+            if (session && session.enabledFeatures) feats = session.enabledFeatures.join(', ');
+          } catch (e) { /* older browsers */ }
+          results.attempt = {
+            ok: true, seconds: seconds, markers: markers.length,
+            avgFps: avgFps, features: feats, placement: placementMode
+          };
+          // A session ran — that is the ground truth, whatever the quick check said.
+          results.ar = true;
+          setRow('ar', true, results.precheckAr === false
+            ? 'Confirmed working in the live session — the quick check under-reported and said no.'
+            : 'Confirmed working in the live session.');
+          // Confirm hit-test / depth from what the session actually granted.
+          if (session && session.enabledFeatures) {
+            if (session.enabledFeatures.indexOf('hit-test') !== -1) {
+              results.hitTest = true;
+              setRow('hit', true, 'Confirmed working in the live session.');
+            } else {
+              results.hitTest = false;
+              setRow('hit', false, 'Not granted in the live session — markers were placed in front of the camera instead.');
+            }
+            if (session.enabledFeatures.indexOf('depth-sensing') !== -1) {
+              results.depth = true;
+              setRow('depth', true, 'Confirmed on in the live session.');
+            }
+          }
+          session = null; hitSource = null; reticleMatrix = null; lastViewerMatrix = null;
+          $('overlay').style.display = 'none';
+          $('start-btn').disabled = false;
+          setStatus('<strong>Test finished.</strong> The summary below has the results — read it to Zoe.');
+          renderNotes();
+          renderSummary();
+        }
+
+        function startTest() {
+          if (session) return;
+          if (!('xr' in navigator) || !navigator.xr) {
+            failAttempt('NoWebXR',
+              'navigator.xr is missing — WebXR is not available in this browser or viewer.');
+            setStatus('<strong>WebXR is missing here</strong>, so the test cannot start. Read the note below the button.');
+            renderNotes();
+            return;
+          }
+          $('start-btn').disabled = true;
+          setStatus('Asking Chrome to start AR…');
+
+          // Require NOTHING. On this phone, demanding hit-test up front makes
+          // Chrome refuse the session outright (NotSupportedError), even though
+          // AR itself runs — Google's barebones sample, which requires nothing,
+          // works. Everything is optional; we use what the session grants.
+          // No depth-sensing configuration dictionary either: per the spec it
+          // turns 'depth-sensing' into a required feature in disguise, which
+          // is what broke this session request on the Galaxy A17. The bare
+          // optionalFeatures string above is all depth sensing gets.
+          var init = {
+            optionalFeatures: ['hit-test', 'local-floor', 'depth-sensing', 'light-estimation', 'dom-overlay'],
+            domOverlay: { root: $('overlay') }
+          };
+
+          navigator.xr.requestSession('immersive-ar', init).then(function (s) {
+            session = s;
+            markers = []; framesTotal = 0; framesWindow = 0; sawHit = false;
+            lastViewerMatrix = null; reticleMatrix = null; hitSource = null;
+            hitTestGranted = false;
+            try {
+              hitTestGranted = !!(s.enabledFeatures && s.enabledFeatures.indexOf('hit-test') !== -1);
+            } catch (e) { hitTestGranted = false; }
+            placementMode = hitTestGranted ? 'hit-test' : 'fixed-distance';
+            $('ov-count').textContent = 'Markers placed: 0';
+            $('ov-status').textContent = hitTestGranted
+              ? 'Point the camera at the floor and move slowly…'
+              : 'No floor finding in this session — tap the screen to drop a marker in front of you.';
+            $('ov-fps').textContent = '';
+            $('overlay').style.display = 'block';
+
+            var canvas = document.createElement('canvas');
+            if (!initGL(canvas)) {
+              failAttempt('WebGLUnavailable', 'The page could not create a WebGL drawing surface.');
+              try { session.end(); } catch (e) {}
+              return;
+            }
+            return gl.makeXRCompatible().then(function () {
+              session.updateRenderState({ baseLayer: new XRWebGLLayer(session, gl) });
+              session.addEventListener('select', onSelect);
+              session.addEventListener('end', onSessionEnd);
+              $('end-btn').onclick = function () { if (session) session.end(); };
+
+              return session.requestReferenceSpace('viewer').then(function (viewerSpace) {
+                if (!hitTestGranted) { hitSource = null; return undefined; }
+                return session.requestHitTestSource({ space: viewerSpace }).then(function (src) {
+                  hitSource = src;
+                }, function () {
+                  // Asked for hit-test but couldn't get a source — fall back.
+                  hitSource = null; hitTestGranted = false; placementMode = 'fixed-distance';
+                  $('ov-status').textContent = 'No floor finding in this session — tap the screen to drop a marker in front of you.';
+                });
+              }).then(function () {
+                return session.requestReferenceSpace('local-floor').then(function (rs) {
+                  refSpace = rs;
+                }, function () {
+                  return session.requestReferenceSpace('local').then(function (rs) {
+                    refSpace = rs;
+                  }, function () {
+                    return session.requestReferenceSpace('viewer').then(function (rs) { refSpace = rs; });
+                  });
+                });
+              }).then(function () {
+                startT = performance.now();
+                lastFpsT = 0;
+                setStatus(hitTestGranted
+                  ? '<strong>AR is running.</strong> Look at the floor, then tap to drop a marker.'
+                  : '<strong>AR is running.</strong> Tap the screen to drop a marker in front of you.');
+                session.requestAnimationFrame(onFrame);
+              });
+            });
+          }).catch(function (err) {
+            $('start-btn').disabled = false;
+            $('overlay').style.display = 'none';
+            session = null;
+            failAttempt(err && err.name ? err.name : 'Error',
+                        err && err.message ? err.message : String(err));
+            setStatus('<strong>The test did not start.</strong> The exact error is in the summary below — read it to Zoe.');
+          });
+        }
+
+        /* ---------- wiring ---------- */
+
+        $('start-btn').addEventListener('click', startTest);
+        $('recheck-btn').addEventListener('click', function () { runChecks(); });
+        $('copy-btn').addEventListener('click', function () {
+          var text = $('summary-text').textContent;
+          function done(ok) {
+            $('copy-note').textContent = ok ? ' Copied — paste it to Zoe.' : ' Copy did not work — long-press the words above to select them.';
+          }
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(text).then(function () { done(true); }, function () { done(false); });
+          } else {
+            var ta = document.createElement('textarea');
+            ta.value = text; document.body.appendChild(ta);
+            ta.select();
+            var ok = false;
+            try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+            document.body.removeChild(ta);
+            done(ok);
+          }
+        });
+
+        document.addEventListener('visibilitychange', function () {
+          if (!document.hidden && !session) runChecks();
+        });
+
+        runChecks();
+        renderSummary();
+      })();
+    </script>
+  </body>
+</html>
