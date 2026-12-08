@@ -157,6 +157,53 @@
         cursor: pointer;
       }
 
+      /* ---------- Show Zoe (plain camera, outside the AR session) ---------- */
+      #show-zoe-btn {
+        display: block;
+        width: 100%;
+        min-height: 52px;
+        margin-top: 12px;
+        border-radius: 12px;
+        border: 1px solid var(--amber-deep);
+        background: var(--panel-2);
+        color: var(--amber-soft);
+        font: inherit;
+        font-size: 1.1rem;
+        font-weight: 700;
+        cursor: pointer;
+      }
+      .show-zoe-line { color: var(--muted); font-size: 0.95rem; margin: 8px 2px 0; }
+      .cam-stage { margin: 6px 0 16px; }
+      .cam-stage video, .cam-stage img {
+        display: block;
+        width: 100%;
+        border-radius: 12px;
+        background: #0f0b07;
+        border: 1px solid var(--line);
+      }
+      .cam-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+      .cam-actions button {
+        flex: 1 1 40%;
+        min-height: 52px;
+        border-radius: 12px;
+        font: inherit;
+        font-size: 1.05rem;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      .cam-primary {
+        border: 0;
+        background: linear-gradient(180deg, var(--amber-soft), var(--amber));
+        color: #2a1a05;
+        font-weight: 700;
+      }
+      .cam-secondary {
+        border: 1px solid var(--amber-deep);
+        background: var(--panel-2);
+        color: var(--amber-soft);
+      }
+      #cam-status { color: var(--muted); min-height: 1.4em; margin: 4px 2px 0; }
+
       /* ---------- DOM overlay shown during the AR session ---------- */
       #overlay {
         position: fixed;
@@ -263,6 +310,9 @@
 
       <button id="start-btn" type="button">Start the visit</button>
 
+      <button id="show-zoe-btn" type="button">Show Zoe</button>
+      <p class="show-zoe-line">Looking at something you want her to see? Snap a photo of it and send it her way.</p>
+
       <div class="note" id="xr-note" hidden></div>
       <div class="errbox" id="err-box" hidden></div>
 
@@ -273,6 +323,36 @@
         <button id="copy-btn" type="button">Copy the summary</button>
         <span id="copy-done" aria-live="polite"></span>
       </section>
+    </main>
+
+    <!-- Show Zoe: a plain camera screen, separate from the AR session.
+         Chrome can't run a camera capture alongside immersive-ar, so this
+         lives on the landing side: snap a still, then Share or Save it. -->
+    <main id="camera-view" hidden>
+      <h1>Show Zoe</h1>
+      <p class="lede">Point the camera at what you want her to see, then tap <strong>Snap</strong>.</p>
+
+      <div class="cam-stage">
+        <video id="cam-video" autoplay playsinline muted></video>
+        <img id="cam-photo" alt="The photo you just snapped" hidden />
+      </div>
+
+      <div class="errbox" id="cam-error" hidden></div>
+
+      <div class="cam-actions" id="cam-live-actions">
+        <button id="cam-snap" type="button" class="cam-primary">Snap</button>
+        <button id="cam-back" type="button" class="cam-secondary">Back</button>
+      </div>
+
+      <div class="cam-actions" id="cam-frozen-actions" hidden>
+        <button id="cam-share" type="button" class="cam-primary">Share</button>
+        <button id="cam-save" type="button" class="cam-secondary">Save photo</button>
+        <button id="cam-retake" type="button" class="cam-secondary">Retake</button>
+        <button id="cam-back-2" type="button" class="cam-secondary">Back</button>
+      </div>
+      <p id="cam-status" aria-live="polite"></p>
+
+      <div class="note">This photo only goes where <strong>you</strong> send it. The page itself sends nothing anywhere &mdash; nothing is uploaded, and nothing is kept once you leave this screen.</div>
     </main>
 
     <!-- DOM overlay root: Chrome shows this on top of the camera view during AR. -->
@@ -844,6 +924,187 @@
           stats.endMs = Date.now();
           showSummary();
         });
+      });
+    </script>
+    <script>
+      "use strict";
+      /* ================= Show Zoe: plain camera snap =================
+         Deliberately separate from the AR session above: Chrome won't run
+         a getUserMedia capture alongside immersive-ar. This opens the rear
+         camera on the landing side, freezes one frame on Snap, and hands
+         the JPEG to the share sheet or a download — the page itself sends
+         nothing anywhere. */
+      var landingEl = document.getElementById("landing");
+      var camViewEl = document.getElementById("camera-view");
+      var showZoeBtn = document.getElementById("show-zoe-btn");
+      var camVideo = document.getElementById("cam-video");
+      var camPhoto = document.getElementById("cam-photo");
+      var camError = document.getElementById("cam-error");
+      var camStatus = document.getElementById("cam-status");
+      var camLiveActions = document.getElementById("cam-live-actions");
+      var camFrozenActions = document.getElementById("cam-frozen-actions");
+      var camSnapBtn = document.getElementById("cam-snap");
+      var camShareBtn = document.getElementById("cam-share");
+      var camSaveBtn = document.getElementById("cam-save");
+      var camStream = null;
+      var camBlob = null;
+      var camPhotoUrl = null;
+
+      function stopCamStream() {
+        if (camStream) {
+          camStream.getTracks().forEach(function (t) { try { t.stop(); } catch (e) {} });
+          camStream = null;
+        }
+        try { camVideo.srcObject = null; } catch (e) {}
+      }
+
+      function clearCamPhoto() {
+        camBlob = null;
+        if (camPhotoUrl) { try { URL.revokeObjectURL(camPhotoUrl); } catch (e) {} camPhotoUrl = null; }
+        camPhoto.removeAttribute("src");
+        camPhoto.hidden = true;
+      }
+
+      function showCamLive() {
+        clearCamPhoto();
+        camVideo.hidden = false;
+        camLiveActions.hidden = false;
+        camFrozenActions.hidden = true;
+        camStatus.textContent = "";
+      }
+
+      function camFail(message) {
+        stopCamStream();
+        camVideo.hidden = true;
+        camPhoto.hidden = true;
+        camLiveActions.hidden = true;
+        camFrozenActions.hidden = true;
+        camStatus.textContent = "";
+        camError.textContent = message;
+        camError.hidden = false;
+        /* Back stays reachable even when the camera never opened. */
+        camLiveActions.hidden = false;
+        camSnapBtn.hidden = true;
+      }
+
+      function openCamView() {
+        landingEl.hidden = true;
+        camViewEl.hidden = false;
+        camError.hidden = true;
+        camSnapBtn.hidden = false;
+        showCamLive();
+        window.scrollTo(0, 0);
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+          camFail("This browser can't open the camera here. If you're inside another app, try opening this page in Chrome — the camera works there.");
+          return;
+        }
+        navigator.mediaDevices.getUserMedia({
+          video: { facingMode: "environment" },
+          audio: false
+        }).then(function (stream) {
+          camStream = stream;
+          camVideo.srcObject = stream;
+          var p = camVideo.play();
+          if (p && p.catch) p.catch(function () {});
+        }).catch(function (err) {
+          if (err && (err.name === "NotAllowedError" || err.name === "SecurityError")) {
+            camFail("The camera stayed closed — the permission was turned down. That's okay: nothing was taken and nothing was sent. If you want to try again, tap Back, then Show Zoe, and say yes when the phone asks about the camera.");
+          } else if (err && (err.name === "NotFoundError" || err.name === "OverconstrainedError")) {
+            camFail("No camera was found on this phone that the page can use. Nothing was taken and nothing was sent.");
+          } else {
+            camFail("The camera didn't open (" + (err && err.name ? err.name : "Error") + (err && err.message ? ": " + err.message : "") + "). Nothing was taken and nothing was sent.");
+          }
+        });
+      }
+
+      function closeCamView() {
+        stopCamStream();
+        clearCamPhoto();
+        camViewEl.hidden = true;
+        landingEl.hidden = false;
+        window.scrollTo(0, 0);
+      }
+
+      showZoeBtn.addEventListener("click", openCamView);
+      document.getElementById("cam-back").addEventListener("click", closeCamView);
+      document.getElementById("cam-back-2").addEventListener("click", closeCamView);
+
+      camSnapBtn.addEventListener("click", function () {
+        if (!camStream || !camVideo.videoWidth) {
+          camStatus.textContent = "One moment — the camera is still warming up.";
+          return;
+        }
+        var canvas = document.createElement("canvas");
+        canvas.width = camVideo.videoWidth;
+        canvas.height = camVideo.videoHeight;
+        var ctx = canvas.getContext("2d");
+        if (!ctx) return;
+        ctx.drawImage(camVideo, 0, 0, canvas.width, canvas.height);
+        if (!canvas.toBlob) {
+          camStatus.textContent = "This browser couldn't save the photo — try again, or take a screenshot instead.";
+          return;
+        }
+        canvas.toBlob(function (blob) {
+          if (!blob) {
+            camStatus.textContent = "The photo didn't come out — tap Retake and try again.";
+            return;
+          }
+          camBlob = blob;
+          if (camPhotoUrl) { try { URL.revokeObjectURL(camPhotoUrl); } catch (e) {} }
+          camPhotoUrl = URL.createObjectURL(blob);
+          camPhoto.src = camPhotoUrl;
+          camPhoto.hidden = false;
+          camVideo.hidden = true;
+          camLiveActions.hidden = true;
+          camFrozenActions.hidden = false;
+          /* Share only appears when this phone can actually share a file. */
+          var file = null;
+          try { file = new File([blob], "photo-for-zoe.jpg", { type: "image/jpeg" }); } catch (e) { file = null; }
+          var canShareFile = !!(file && navigator.canShare && navigator.canShare({ files: [file] }));
+          camShareBtn.hidden = !canShareFile;
+          camStatus.textContent = "Got it. Share sends it into your chat with Zoe; Save photo keeps a copy on this phone.";
+        }, "image/jpeg", 0.92);
+      });
+
+      camShareBtn.addEventListener("click", function () {
+        if (!camBlob) return;
+        var file;
+        try { file = new File([camBlob], "photo-for-zoe.jpg", { type: "image/jpeg" }); }
+        catch (e) { camStatus.textContent = "Sharing isn't available here — Save photo works instead."; return; }
+        if (navigator.canShare && navigator.canShare({ files: [file] }) && navigator.share) {
+          navigator.share({ files: [file] }).then(function () {
+            camStatus.textContent = "Sent your way — check the chat.";
+          }).catch(function (err) {
+            /* Closing the share sheet is not an error worth scaring anyone over. */
+            if (err && err.name !== "AbortError") {
+              camStatus.textContent = "The share didn't go through — Save photo works instead.";
+            }
+          });
+        } else {
+          camStatus.textContent = "Sharing isn't available here — Save photo works instead.";
+        }
+      });
+
+      camSaveBtn.addEventListener("click", function () {
+        if (!camPhotoUrl) return;
+        var a = document.createElement("a");
+        a.href = camPhotoUrl;
+        a.download = "photo-for-zoe.jpg";
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        camStatus.textContent = "Saved to this phone.";
+      });
+
+      document.getElementById("cam-retake").addEventListener("click", function () {
+        if (camStream) {
+          showCamLive();
+        } else {
+          /* Stream was stopped (e.g. after a denial retry) — reopen fresh. */
+          camError.hidden = true;
+          camSnapBtn.hidden = false;
+          openCamView();
+        }
       });
     </script>
   </body>
