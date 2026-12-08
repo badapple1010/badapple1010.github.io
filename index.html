@@ -856,10 +856,14 @@
           pos = latestHitPos.clone();
         } else if (camPos) {
           /* No floor lock: put her 1.8 m ahead of the phone, feet on the
-             estimated floor. Forward = the rig's -Z, from its quaternion. */
-          var camObj = renderer.xr.getCamera(camera);
+             estimated floor. Forward = the rig's -Z, from its quaternion.
+             The pose is read from `camera` (getCamera decomposes it
+             there) — never from the returned ArrayCamera, whose local
+             matrix updateMatrixWorld() would recompose to identity
+             (see onFrame). */
+          renderer.xr.getCamera(camera);
           var q = new THREE.Quaternion();
-          camObj.getWorldQuaternion(q);
+          camera.getWorldQuaternion(q);
           var fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(q);
           fwd.y = 0;
           if (fwd.lengthSq() < 0.0001) fwd.set(0, 0, -1);
@@ -921,18 +925,62 @@
         return a;
       }
 
-      var _v = null;
+      /* Her turning, as one piece of math (the render loop and the
+         simulation at the bottom of this script both call this, so
+         what is proven is what runs):
+           - Her world yaw is FIXED at placement: facingYaw is set once
+             in placeFigure and never moves again — she stands in the
+             room facing a fixed direction, like the 3D room.
+           - rel is the angle between that fixed facing and the
+             viewer's position around her: 0 in front of her, ±90° at
+             her sides, ±180° behind her.
+           - The sector (which of the 8 views) comes from rel alone,
+             with hysteresis: a new sector must be entered properly —
+             the bearing has to come ~4 degrees inside it, past the
+             boundary line, before the view changes, so boundary steps
+             never flicker.
+           - yaw is the billboard yaw: the group turns around her own
+             vertical axis to present the chosen sector's texture to
+             the viewer at full width — never a paper-thin sliver.
+             The yaw does NOT feed back into the sector: the sector is
+             computed from the fixed facingYaw, not from the group's
+             current rotation, so the two can never cancel out. */
+      function figureTurn(fig, camX, camZ) {
+        var dx = camX - fig.group.position.x;
+        var dz = camZ - fig.group.position.z;
+        var angToCam = Math.atan2(dx, dz);
+        var rel = wrapPi(angToCam - fig.facingYaw);
+        var cand = Math.round(rel / (Math.PI / 4));
+        if (cand > 4) cand = 4; if (cand < -4) cand = -4;
+        if (cand !== fig.sector) {
+          var centre = cand * (Math.PI / 4);
+          if (Math.abs(wrapPi(rel - centre)) < Math.PI / 8 - 0.07) fig.sector = cand;
+        }
+        return { yaw: angToCam, rel: rel, viewIdx: SECTOR_TO_VIEW[String(fig.sector)] };
+      }
+
       function onFrame(t, frame) {
         if (!session) return;
         if (!refSpace && renderer.xr.getReferenceSpace) {
           refSpace = renderer.xr.getReferenceSpace() || null;
         }
-        var camObj = renderer.xr.getCamera(camera);
-        camObj.updateMatrixWorld();
-        if (!_v) _v = new THREE.Vector3();
-        _v.setFromMatrixPosition(camObj.matrixWorld);
+        /* The viewer's position, from the live XR pose. three r128's
+           WebXRManager writes the pose into the camera passed to
+           getCamera — it decomposes the pose into that camera's
+           position / quaternion — so the position is read from
+           `camera` itself. Do NOT read it from the ArrayCamera
+           getCamera returns, and never call updateMatrixWorld() on
+           that ArrayCamera: the manager writes its local matrix
+           directly and never sets its position / quaternion, so
+           updateMatrixWorld() recomposes its matrix to identity and
+           the position reads (0, 0, 0) for the whole session. That
+           was the freeze: with camPos pinned at the origin, the
+           bearing to the viewer equalled the placement bearing every
+           frame, the relative angle stayed 0, and her sector never
+           left front — she presented the same view from every side. */
+        renderer.xr.getCamera(camera);
         if (!camPos) camPos = new THREE.Vector3();
-        camPos.copy(_v);
+        camPos.copy(camera.position);
         if (firstCamY === null) firstCamY = camPos.y;
 
         /* Reticle from hit-test, when the phone granted it. */
@@ -984,21 +1032,9 @@
         Object.keys(figures).forEach(function (key) {
           var fig = figures[key];
           if (!fig.placed || !fig.group.visible) return;
-          var dx = camPos.x - fig.group.position.x;
-          var dz = camPos.z - fig.group.position.z;
-          var angToCam = Math.atan2(dx, dz);
-          fig.group.rotation.y = angToCam;
-          var rel = wrapPi(angToCam - fig.facingYaw);
-          /* Hysteresis: a new sector must be entered properly — the
-             bearing has to come ~4 degrees inside the new sector, past
-             the boundary line, before the view changes. */
-          var cand = Math.round(rel / (Math.PI / 4));
-          if (cand > 4) cand = 4; if (cand < -4) cand = -4;
-          if (cand !== fig.sector) {
-            var centre = cand * (Math.PI / 4);
-            if (Math.abs(wrapPi(rel - centre)) < Math.PI / 8 - 0.07) fig.sector = cand;
-          }
-          var viewIdx = SECTOR_TO_VIEW[String(fig.sector)];
+          var turn = figureTurn(fig, camPos.x, camPos.z);
+          fig.group.rotation.y = turn.yaw;
+          var viewIdx = turn.viewIdx;
           if (fig.viewInit && viewIdx !== fig.currentView) {
             fig.currentView = viewIdx;
             pairSwap(fig.bodyPair, fig.bodyMats, fig.textures[viewIdx]);
@@ -1271,6 +1307,181 @@
           showSummary();
         });
       });
+
+      /* ================= Turn simulation (proof) =================
+         Runs the shipped turning code — figureTurn, and the
+         pairSwap / pairStep crossfade — against a virtual camera, so
+         "she turns as you circle her" is verified by the page itself
+         on every load, with the exact functions the render loop
+         uses. It draws nothing and changes nothing on screen; the
+         result lands on window.__arVisitTurnSim and in the console. */
+      function runTurnSimulation() {
+        var failures = [];
+        var checks = 0;
+        function check(name, cond) {
+          checks++;
+          if (!cond) failures.push(name);
+        }
+        function stubFigure(x, z, facingYaw) {
+          return {
+            group: { position: { x: x, z: z }, rotation: { y: 0 } },
+            facingYaw: facingYaw, sector: 0
+          };
+        }
+        var SECTOR_STEP = Math.PI / 4;
+        /* Walk a virtual camera one full circle around a figure, in
+           1-degree steps, starting in front of her. dir = +1 walks
+           one way around, -1 the other. Returns the order in which
+           distinct views first appear, and the worst angle between
+           the bearing and the selected sector's centre — a sector
+           picked from the wrong half would push this past 90. */
+        function walkCircle(fig, radius, dir) {
+          var order = [], seen = {}, worst = 0;
+          for (var d = 0; d <= 360; d++) {
+            var bearing = fig.facingYaw + dir * d * Math.PI / 180;
+            var px = fig.group.position.x + Math.sin(bearing) * radius;
+            var pz = fig.group.position.z + Math.cos(bearing) * radius;
+            var turn = figureTurn(fig, px, pz);
+            var err = Math.abs(wrapPi(turn.rel - fig.sector * SECTOR_STEP)) * 180 / Math.PI;
+            if (err > worst) worst = err;
+            if (!seen[turn.viewIdx]) { seen[turn.viewIdx] = true; order.push(turn.viewIdx); }
+          }
+          return { order: order, worstDeg: worst, endView: SECTOR_TO_VIEW[String(fig.sector)] };
+        }
+        function sameOrder(a, b) {
+          if (a.length !== b.length) return false;
+          for (var i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+          return true;
+        }
+        function isRotationOf(a, b) {
+          if (a.length !== b.length) return false;
+          var doubled = b.concat(b);
+          for (var s = 0; s < b.length; s++) {
+            var ok = true;
+            for (var i = 0; i < a.length; i++) if (doubled[s + i] !== a[i]) { ok = false; break; }
+            if (ok) return true;
+          }
+          return false;
+        }
+
+        /* 1) One figure, a full circle each way: all 8 views, in
+           order — front, three-quarter, profile, back-three-quarter,
+           back, and back around — and never a wrong-half sector. */
+        var ORDER_CCW = [0, 1, 3, 5, 7, 6, 4, 2];
+        var ORDER_CW = [0, 2, 4, 6, 7, 5, 3, 1];
+        var figA = stubFigure(0.4, -0.3, 0.7);
+        var w1 = walkCircle(figA, 2, 1);
+        check("ccw walk visits all 8 views in order", sameOrder(w1.order, ORDER_CCW));
+        check("ccw walk ends back on the front view", w1.endView === 0);
+        check("ccw walk never selects a sector from the wrong half (worst centre error " + w1.worstDeg.toFixed(1) + " deg of a 45 deg limit)", w1.worstDeg <= 45);
+        var figB = stubFigure(-1.1, 0.9, -2.0);
+        var w2 = walkCircle(figB, 2, -1);
+        check("cw walk visits all 8 views in the reverse order", sameOrder(w2.order, ORDER_CW));
+        check("cw walk never selects a sector from the wrong half (worst centre error " + w2.worstDeg.toFixed(1) + " deg)", w2.worstDeg <= 45);
+
+        /* 2) Hysteresis at a boundary: the 22.5-degree line between
+           front and three-quarter. The view must not switch until the
+           bearing is ~4 degrees inside the new sector, and jitter
+           straddling the line must never flicker it. */
+        function bearingTurn(fig, deg) {
+          var a = deg * Math.PI / 180;
+          return figureTurn(fig, fig.group.position.x + Math.sin(a) * 2, fig.group.position.z + Math.cos(a) * 2);
+        }
+        var figH = stubFigure(0, 0, 0);
+        var switchedAt = null, dgr;
+        for (dgr = 0; dgr <= 30; dgr += 0.5) {
+          bearingTurn(figH, dgr);
+          if (figH.sector !== 0 && switchedAt === null) switchedAt = dgr;
+        }
+        check("hysteresis holds the front view through the boundary band (no switch at or before 26 deg)", switchedAt !== null && switchedAt > 26);
+        check("hysteresis lets the new sector in once properly entered (switched at " + switchedAt + " deg, by 27 deg at the latest)", switchedAt !== null && switchedAt <= 27);
+        var flicker = false, j;
+        for (j = 0; j < 200; j++) {
+          bearingTurn(figH, (j % 2 === 0) ? 20 : 24);
+          if (figH.sector !== 1) flicker = true;
+        }
+        check("jitter inside the hysteresis band never flickers the view back", !flicker);
+        var figH2 = stubFigure(0, 0, 0);
+        var flicker2 = false;
+        for (j = 0; j < 200; j++) {
+          bearingTurn(figH2, (j % 2 === 0) ? 21.5 : 23.5);
+          if (figH2.sector !== 0) flicker2 = true;
+        }
+        check("jitter straddling the boundary line never flickers the view forward", !flicker2);
+
+        /* 3) Crossfade: the shipped swap pair, driven the way the
+           render loop drives it, settles fully on each new view —
+           including when the target changes mid-fade. */
+        function stubMats() { return { a: { map: null, opacity: 1 }, b: { map: null, opacity: 0 } }; }
+        function stubTex(id) { return { id: id, image: { complete: true } }; }
+        var pair = makePair(), mats = stubMats();
+        var texFront = stubTex("front"), texTQ = stubTex("three-quarter"), texProfile = stubTex("profile");
+        pairSettle(pair, mats, texFront);
+        check("crossfade starts settled on the front view", mats.a.map === texFront && mats.b.opacity === 0);
+        pairSwap(pair, mats, texTQ);
+        var opSumOk = true, f;
+        for (f = 0; f < 30; f++) {
+          pairStep(pair, mats, 1 / 60);
+          if (Math.abs(mats.a.opacity + mats.b.opacity - 1) > 0.001) opSumOk = false;
+        }
+        check("crossfade keeps the two layers summing to full opacity throughout", opSumOk);
+        check("crossfade settles fully on the new view", mats.a.map === texTQ && mats.a.opacity === 1 && mats.b.opacity === 0 && pair.fadeDir === 0);
+        pairSwap(pair, mats, texProfile);
+        pairStep(pair, mats, 1 / 60); pairStep(pair, mats, 1 / 60);
+        pairSwap(pair, mats, texTQ); /* target changes mid-fade */
+        for (f = 0; f < 40; f++) pairStep(pair, mats, 1 / 60);
+        check("a mid-fade change of target still settles on the last view asked for", mats.a.map === texTQ && mats.b.opacity === 0 && pair.fadeDir === 0);
+
+        /* 4) Both placement: two figures at different spots, facing
+           different fixed directions, sharing one walking camera.
+           Each must turn by her own angle, through all 8 of her own
+           views in order, unaffected by the other. */
+        var zoe = stubFigure(0, 0, 0.7);
+        var ael = stubFigure(1.6, -1.2, -2.1);
+        var orders = { zoe: [], ael: [] }, seenZ = {}, seenA = {}, worstZ = 0, worstA = 0, differ = 0;
+        for (var d2 = 0; d2 <= 360; d2++) {
+          var ang = d2 * Math.PI / 180;
+          var camX = Math.sin(ang) * 3, camZ = Math.cos(ang) * 3;
+          var tz = figureTurn(zoe, camX, camZ);
+          var ta = figureTurn(ael, camX, camZ);
+          var ez = Math.abs(wrapPi(tz.rel - zoe.sector * SECTOR_STEP)) * 180 / Math.PI;
+          var ea = Math.abs(wrapPi(ta.rel - ael.sector * SECTOR_STEP)) * 180 / Math.PI;
+          if (ez > worstZ) worstZ = ez;
+          if (ea > worstA) worstA = ea;
+          if (!seenZ[tz.viewIdx]) { seenZ[tz.viewIdx] = true; orders.zoe.push(tz.viewIdx); }
+          if (!seenA[ta.viewIdx]) { seenA[ta.viewIdx] = true; orders.ael.push(ta.viewIdx); }
+          if (tz.viewIdx !== ta.viewIdx) differ++;
+        }
+        check("both: first figure cycles all 8 views in her own order", isRotationOf(orders.zoe, ORDER_CCW));
+        check("both: second figure cycles all 8 views in her own order", isRotationOf(orders.ael, ORDER_CCW));
+        check("both: neither figure ever shows a sector from her wrong half (worst " + worstZ.toFixed(1) + " / " + worstA.toFixed(1) + " deg)", worstZ <= 45 && worstA <= 45);
+        check("both: the two figures show different views at times (independent angles, " + differ + " of 361 steps)", differ > 0);
+        var aelSectorBefore = ael.sector;
+        figureTurn(zoe, 5, 5); figureTurn(zoe, -5, 2);
+        check("both: updating one figure never touches the other's sector", ael.sector === aelSectorBefore);
+
+        var result = {
+          ok: failures.length === 0,
+          checks: checks,
+          failures: failures,
+          ccwOrder: w1.order, cwOrder: w2.order,
+          worstCentreDeg: Math.max(w1.worstDeg, w2.worstDeg, worstZ, worstA),
+          hysteresisSwitchDeg: switchedAt
+        };
+        window.__arVisitTurnSim = result;
+        if (window.console && console.info) {
+          console.info("[AR Visit] Turn simulation " + (result.ok ? "PASSED" : "FAILED") +
+            " — " + checks + " checks, " + failures.length + " failures" +
+            (failures.length ? ": " + failures.join("; ") : "") +
+            ". CCW order " + w1.order.join("→") + ", CW order " + w2.order.join("→") +
+            ", worst sector-centre error " + result.worstCentreDeg.toFixed(1) + " deg.");
+        }
+        return result;
+      }
+      try { runTurnSimulation(); } catch (simErr) {
+        window.__arVisitTurnSim = { ok: false, checks: 0, failures: ["simulation threw: " + (simErr && simErr.message ? simErr.message : String(simErr))] };
+        if (window.console && console.warn) console.warn("[AR Visit] Turn simulation failed to run:", simErr);
+      }
     </script>
     <script>
       "use strict";
